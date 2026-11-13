@@ -85,6 +85,27 @@ Optional `~/.mkwtrc.json`:
 - `palette`: missing or empty → built-in 12-color default palette.
 - `postCreate`: shell commands run in the new worktree after the install, one at a time, through `sh -c`. Each gets `MKWT_WORKTREE`, `MKWT_MAIN_WORKTREE` and `MKWT_BRANCH` in its environment. A failing command is reported with a retry line and does not stop the rest. They run only when mkwt creates a worktree, not when it `cd`s into an existing one. Rationale in [`docs/adr/0001-generic-core-with-postcreate-hooks.md`](./docs/adr/0001-generic-core-with-postcreate-hooks.md).
 
+### Recipe: pull Vercel env vars into new worktrees
+
+Vercel's `.vercel/` folder is gitignored, so a new worktree isn't linked to the Vercel project and has no `.env.local`. [`examples/vercel-env-pull.sh`](./examples/vercel-env-pull.sh) fixes both, but only for repos that are linked in your main checkout.
+
+Setup: copy the script to `~/.config/mkwt/vercel-env-pull.sh` and add it to `~/.mkwtrc.json`:
+
+```json
+{
+  "postCreate": ["bash \"$HOME/.config/mkwt/vercel-env-pull.sh\""]
+}
+```
+
+For every `.vercel/` folder in the main checkout (up to 4 levels deep, skipping `node_modules` and `.git`), it copies only `project.json` and `repo.json` into the same place in the new worktree. It leaves `cache/`, `output/` and old `.env.*.local` files behind. Then it runs `vc env pull --yes`, which writes the `development` env vars to `.env.local`:
+
+- **`project.json`** (from `vc link`): one pull in that folder.
+- **`repo.json`** (from `vc link --repo`): one pull in each project's `directory`, because the CLI picks the project from the folder it runs in. A project folder that doesn't exist on the new branch is skipped with a message.
+
+A repo that isn't linked to Vercel is left alone and the hook exits 0. If a pull fails (for example you're logged out of `vc`), the other pulls still run and the hook exits 1, so mkwt reports its usual retry line. It needs `vc` and `jq` on your `PATH`.
+
+Caveats: `vc env pull` can add `.env.local` to the repo's `.gitignore`, which shows up as an uncommitted change if the file isn't already ignored. The `repo.json` path has only been tested with a stand-in `vc`, not against real Vercel.
+
 ## How the launcher works
 
 `bin/mkwt` is a tiny bash wrapper that resolves the symlink chain back to the cloned repo, then `exec`s `tsx` on `src/main.ts`. No build step. See [`git-worktree-clean`](https://github.com/adrianbw/git-worktree-clean)'s README for a deeper explanation — the launcher pattern is identical.
